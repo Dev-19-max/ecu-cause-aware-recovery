@@ -1,0 +1,44 @@
+flowchart LR
+    subgraph PhysicalPlant["Physical Plant or Simulator"]
+        PLANT["Plant / Sensor Simulator (DC Motor + Encoder or Simulink)"]
+        SENS_ECU["Sensor Node (ESP32 #1 - Reads Throttle/Speed + Fault Injector)"]
+        PLANT -->|"Measured Speed & Torque"| SENS_ECU
+    end
+
+    subgraph Threat["Adversarial / Bus Stress Node"]
+        ATK["Attacker Node (ESP32 #3 - Inject, Replay, DoS, Slow-Ramp Spoof)"]
+    end
+
+    CAN(("CAN Bus 500 kbps (CAN_H / CAN_L + 120 Ohm)"))
+
+    SENS_ECU -->|"TX CAN 0x100, 0x110 (SN65HVD230)"| CAN
+    ATK -->|"Injected / Flooded Frames (SN65HVD230)"| CAN
+
+    subgraph MainECU["Main ECU (STM32F4/G4 or ESP32 #2)"]
+        direction TB
+        RX["CAN RX Buffer & Bus-Off Monitor"]
+        FEAT["Feature Extraction (Residual, Residual Rate, Delta-t, Counters)"]
+        OBS["Virtual Sensor / Luenberger Observer (Software Estimate)"]
+        RES["Residual Generator (y_CAN - y_hat)"]
+        CLF["3-Way Classifier (Rule Baseline -> Tiny Tree / INT8 MLP)"]
+        DEB["Decision & Debounce Logic (Up/Down Hysteresis Counters)"]
+        REC["Recovery Manager FSM (Normal / Suspect / Sensor Fault / Spoofing / Limp Home / Recovered)"]
+        SAFE["Safe State & Actuator Driver (PWM Throttle/Motor Clamp)"]
+        LOG["UART Telemetry Logger (115200/921600 baud)"]
+
+        RX -->|"Raw Frames + Timestamps"| FEAT
+        RX -->|"y_CAN + Alive/DLC"| RES
+        OBS -->|"y_hat Estimate"| RES
+        RES -->|"r(k), dr/dt"| FEAT
+        FEAT -->|"Feature Vector"| CLF
+        CLF -->|"Normal / Fault / Spoof"| DEB
+        DEB -->|"Confirmed Event"| REC
+        REC -->|"Nominal / Quarantine + y_hat / Limp Home"| SAFE
+        REC -->|"Control Input u(k)"| OBS
+        REC -->|"State + Metrics"| LOG
+        FEAT -->|"Residuals & Timing"| LOG
+    end
+
+    CAN -->|"CAN Frames"| RX
+    SAFE -->|"Actuator Command (PWM)"| PLANT
+    LOG -->|"UART CSV Stream"| PC["PC Analysis & Live Plotter (Python)"]
